@@ -40,7 +40,7 @@ var original_texture: texture_2d<f32>;
 
 // Keep these variables and layouts in sync with the ones in `filter.rs`!
 
-const FILTER_SIZE_BYTES: u32 = 64;
+const FILTER_SIZE_BYTES: u32 = 96;
 const FILTER_SIZE_U32: u32 = FILTER_SIZE_BYTES / 4;
 const TEXELS_PER_FILTER: u32 = FILTER_SIZE_U32 / 4u;
 
@@ -48,6 +48,7 @@ const FILTER_TYPE_OFFSET: u32 = 0u;
 const FILTER_TYPE_FLOOD: u32 = 1u;
 const FILTER_TYPE_GAUSSIAN_BLUR: u32 = 2u;
 const FILTER_TYPE_DROP_SHADOW: u32 = 3u;
+const FILTER_TYPE_COLOR_MATRIX: u32 = 4u;
 
 const PASS_COPY: u32 = 0u;
 const PASS_FLOOD: u32 = 1u;
@@ -62,6 +63,7 @@ const PASS_DOWNSCALE_X: u32 = 9u;
 const PASS_DOWNSCALE_Y: u32 = 10u;
 const PASS_UPSCALE_X: u32 = 11u;
 const PASS_UPSCALE_Y: u32 = 12u;
+const PASS_COLOR_MATRIX: u32 = 13u;
 
 // Keep in sync with FILTER_ATLAS_PADDING in vello_gpu/src/filter.rs.
 const FILTER_ATLAS_PADDING: u32 = 6u;
@@ -100,6 +102,12 @@ fn get_offset_dy(texel0: vec4<u32>) -> f32 {
 /// Flood color packed as RGBA8.
 fn get_flood_color(texel0: vec4<u32>) -> u32 {
     return texel0.y;
+}
+
+/// One column of a colour matrix (texels 1..=5 of the filter: the four input channel columns,
+/// then the constant offset).
+fn get_color_matrix_column(filter_data_offset: u32, column: u32) -> vec4<f32> {
+    return bitcast<vec4<f32>>(load_filter_texel(filter_data_offset, 1u + column));
 }
 
 struct FilterInstanceData {
@@ -358,6 +366,24 @@ fn fs_main(
                     dest_origin,
                     vec2<bool>(false, true),
                 );
+        }
+        case PASS_COLOR_MATRIX {
+            // The matrix works on non-premultiplied colour; the source is premultiplied.
+            let source = sample_source(source_origin, rel_coord);
+            var color = vec4<f32>(0.0);
+            if source.a > 0.0 {
+                color = vec4<f32>(min(source.rgb / source.a, vec3<f32>(1.0)), source.a);
+            }
+            let result = clamp(
+                    get_color_matrix_column(filter_data_offset, 0u) * color.r
+                        + get_color_matrix_column(filter_data_offset, 1u) * color.g
+                        + get_color_matrix_column(filter_data_offset, 2u) * color.b
+                        + get_color_matrix_column(filter_data_offset, 3u) * color.a
+                        + get_color_matrix_column(filter_data_offset, 4u),
+                    vec4<f32>(0.0),
+                    vec4<f32>(1.0),
+                );
+            return vec4<f32>(result.rgb * result.a, result.a);
         }
         // Shouldn't be reached.
         default { return vec4<f32>(0.0); }
