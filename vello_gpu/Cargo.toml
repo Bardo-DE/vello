@@ -49,7 +49,7 @@ vello_common = { workspace = true, features = ["pico_svg"] }
 roxmltree = "0.20.0"
 
 [features]
-default = ["wgpu", "wgpu_default", "text", "all_shader_features"]
+default = ["wgpu", "wgpu_default", "text", "png", "all_shader_features"]
 # Enable all optional shader features.
 all_shader_features = [
     "blurred_rounded_rect",
@@ -70,6 +70,9 @@ wgpu = ["dep:wgpu", "dep:vello_gpu_shaders"]
 wgpu_default = ["wgpu", "wgpu/default"]
 # Add support for text rendering.
 text = ["dep:glifo", "glifo/std"]
+# Draw PNG bitmap glyphs: the colour emoji of `sbix` (Apple Color Emoji) and `CBDT` fonts. Each
+# is put in the atlas for the frame that draws it (`wgpu` backend).
+png = ["text", "glifo/png"]
 probe = ["vello_common/probe"]
 webgl = [
     "dep:js-sys",

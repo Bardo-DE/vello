@@ -3,7 +3,7 @@
 
 //! GPU paint packing for scheduled strip draws.
 
-use crate::render::common::GpuEncodedPaint;
+use crate::render::common::{FrameImages, GpuEncodedPaint};
 use crate::util::pack_u16_pair;
 use vello_common::TextureId;
 use vello_common::encode::{EncodedKind, EncodedPaint};
@@ -153,6 +153,8 @@ pub(crate) struct PaintResolver<'a> {
     gpu_paints: &'a [GpuEncodedPaint],
     /// Resolves internal images to their atlas textures.
     image_cache: Option<&'a ImageCache>,
+    /// Resolves pixmap images to the atlas images they were put in for the frame.
+    frame_images: Option<&'a FrameImages>,
 }
 
 impl<'a> PaintResolver<'a> {
@@ -172,12 +174,19 @@ impl<'a> PaintResolver<'a> {
             gpu_offsets,
             gpu_paints,
             image_cache: None,
+            frame_images: None,
         }
     }
 
     /// Add the image cache needed to resolve internal image paints.
     pub(crate) fn with_image_cache(mut self, image_cache: &'a ImageCache) -> Self {
         self.image_cache = Some(image_cache);
+        self
+    }
+
+    /// Add the atlas images of the frame's pixmap images.
+    pub(crate) fn with_frame_images(mut self, frame_images: &'a FrameImages) -> Self {
+        self.frame_images = Some(frame_images);
         self
     }
 
@@ -228,7 +237,19 @@ impl<'a> PaintResolver<'a> {
                                 Some(TextureSourceId::Atlas(image_resource.atlas_id)),
                             )
                         }
-                        ImageSource::Pixmap(_) => unimplemented!("Unsupported image source"),
+                        // A pixmap is put in the atlas for the frame before it is drawn, so it
+                        // packs as any other atlas image.
+                        ImageSource::Pixmap(pixmap) => {
+                            let image_id = self
+                                .frame_images
+                                .and_then(|frame_images| frame_images.get(pixmap))
+                                .expect("every pixmap image is put in the atlas before drawing");
+                            let image_resource = self.image_cache.unwrap().get(image_id).unwrap();
+                            (
+                                PAINT_TYPE_IMAGE,
+                                Some(TextureSourceId::Atlas(image_resource.atlas_id)),
+                            )
+                        }
                     },
                     EncodedPaint::Gradient(gradient) => {
                         let paint_type = match &gradient.kind {

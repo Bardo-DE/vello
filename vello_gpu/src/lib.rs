@@ -158,6 +158,7 @@ pub use vello_common::reexports::gpu::*;
 pub use vello_gpu_shaders::webgl_bootstrap;
 
 use thiserror::Error;
+use vello_common::multi_atlas::AtlasError;
 use vello_common::paint::ImageId;
 
 /// Errors that can occur during rendering.
@@ -179,6 +180,15 @@ pub enum RenderError {
     /// A glyph paint referenced an atlas entry that does not exist.
     #[error("Missing atlas entry for {0:?}")]
     MissingAtlasEntry(ImageId),
+    /// A pixmap image paint was drawn by a renderer that does not draw them.
+    ///
+    /// Only the `wgpu` renderer with the `text` feature draws pixmap images, which are bitmap
+    /// glyphs drawn without the glyph atlas.
+    #[error("Pixmap images cannot be drawn by this renderer")]
+    UnsupportedPixmapImage,
+    /// A pixmap image does not fit in the image atlas.
+    #[error("Pixmap image does not fit in the atlas: {0}")]
+    PixmapImageAtlas(#[from] AtlasError),
     /// An intermediate texture allocation failed.
     #[error(transparent)]
     IntermediateTexture(#[from] IntermediateTextureError),
