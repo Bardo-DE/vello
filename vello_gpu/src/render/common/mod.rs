@@ -29,7 +29,7 @@ use vello_common::record::CommandRecorder;
 
 /// The transparent padding around a pixmap image that is put in the atlas for one frame.
 #[cfg_attr(
-    not(all(feature = "wgpu", feature = "text")),
+    not(any(test, all(feature = "wgpu", feature = "text"))),
     expect(dead_code, reason = "only the wgpu backend uploads pixmap images")
 )]
 pub(crate) const FRAME_IMAGE_PADDING: u16 = 0;
@@ -53,7 +53,7 @@ impl FrameImages {
     }
 
     #[cfg_attr(
-        not(all(feature = "wgpu", feature = "text")),
+        not(any(test, all(feature = "wgpu", feature = "text"))),
         expect(dead_code, reason = "only the wgpu backend uploads pixmap images")
     )]
     pub(crate) fn push(&mut self, pixmap: Arc<Pixmap>, image_id: ImageId) {
@@ -61,7 +61,7 @@ impl FrameImages {
     }
 
     #[cfg_attr(
-        not(all(feature = "wgpu", feature = "text")),
+        not(any(test, all(feature = "wgpu", feature = "text"))),
         expect(dead_code, reason = "only the wgpu backend uploads pixmap images")
     )]
     pub(crate) fn ids(&self) -> impl Iterator<Item = ImageId> + '_ {

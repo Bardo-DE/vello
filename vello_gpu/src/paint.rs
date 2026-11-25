@@ -278,3 +278,54 @@ impl<'a> PaintResolver<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{PAINT_TYPE_IMAGE, PAINT_TYPE_SHIFT, PaintResolver, TextureSourceId};
+    use crate::render::common::{FrameImages, GpuEncodedPaint};
+    use alloc::sync::Arc;
+    use vello_common::encode::{EncodedImage, EncodedPaint};
+    use vello_common::image_cache::ImageCache;
+    use vello_common::kurbo::{Affine, Vec2};
+    use vello_common::multi_atlas::{AtlasConfig, AtlasId};
+    use vello_common::paint::{ImageSource, IndexedPaint, Paint};
+    use vello_common::peniko::{Extend, ImageQuality, ImageSampler};
+    use vello_common::pixmap::Pixmap;
+
+    // A bitmap glyph reaches the renderer as a pixmap, not an atlas id; it packs as an image
+    // all the same, from the atlas image that it was put in for the frame.
+    #[test]
+    fn a_pixmap_image_packs_as_an_image() {
+        let pixmap = Arc::new(Pixmap::new(2, 2));
+        let encoded = [EncodedPaint::Image(EncodedImage {
+            source: ImageSource::Pixmap(pixmap.clone()),
+            sampler: ImageSampler {
+                x_extend: Extend::Pad,
+                y_extend: Extend::Pad,
+                quality: ImageQuality::Low,
+                alpha: 1.0,
+            },
+            may_have_transparency: true,
+            transform: Affine::IDENTITY,
+            x_advance: Vec2::new(1.0, 0.0),
+            y_advance: Vec2::new(0.0, 1.0),
+            tint: None,
+        })];
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let image_id = image_cache.allocate(2, 2, 0).unwrap();
+        let mut frame_images = FrameImages::default();
+        frame_images.push(pixmap, image_id);
+        let gpu_paints = [GpuEncodedPaint::PLACEHOLDER];
+
+        let packed = PaintResolver::new(&encoded, &[0, 0], &gpu_paints)
+            .with_image_cache(&image_cache)
+            .with_frame_images(&frame_images)
+            .pack(&Paint::Indexed(IndexedPaint::new(0)));
+
+        assert_eq!((packed.paint >> PAINT_TYPE_SHIFT) & 0x7, PAINT_TYPE_IMAGE);
+        assert_eq!(
+            packed.texture_source,
+            Some(TextureSourceId::Atlas(AtlasId::new(0)))
+        );
+    }
+}
