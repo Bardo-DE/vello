@@ -513,7 +513,7 @@ impl Renderer {
     fn write_to_atlas(
         &mut self,
         image_cache: &ImageCache,
-        image_id: vello_common::paint::ImageId,
+        image_id: ImageId,
         pixmap: &Pixmap,
         offset: [u16; 2],
     ) {
