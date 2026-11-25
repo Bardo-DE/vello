@@ -22,6 +22,8 @@ pub use bindings::{TextureBinding, TextureBindings};
 pub use probe::{WgpuPendingProbe, WgpuProbeError, WgpuProbeStatus};
 
 use crate::render::common::ScenePreparer;
+#[cfg(feature = "text")]
+use crate::render::common::{FRAME_IMAGE_PADDING, FrameImages};
 use crate::{
     ClearSettings, GpuStrip, RenderError, RenderSettings, RenderSize, Resources, TargetInit,
     render::common::DeviceLimits, scene::Scene, schedule::IntermediateTextureAllocations,
@@ -36,9 +38,13 @@ use glifo::PendingClearRect;
 use hashbrown::HashMap;
 use passes::{Programs, RendererContext};
 use resources::GpuResources;
+#[cfg(feature = "text")]
+use vello_common::encode::EncodedPaint;
 use vello_common::geometry::{RectU16, SizeU16};
 use vello_common::image_cache::ImageCache;
 use vello_common::multi_atlas::{AtlasConfig, AtlasId};
+#[cfg(feature = "text")]
+use vello_common::paint::{ImageId, ImageSource};
 #[cfg(feature = "text")]
 use vello_common::pixmap::Pixmap;
 #[cfg(feature = "text")]
@@ -130,6 +136,11 @@ pub struct Renderer {
     target_format: wgpu::TextureFormat,
     #[cfg(feature = "text")]
     atlas_clear_scratch: Vec<u8>,
+    /// The atlas images of the last frame's pixmap images. Their atlas space is freed, and
+    /// cleared, at the start of the next render: the commands of the frame that drew them are
+    /// only recorded when `render` returns.
+    #[cfg(feature = "text")]
+    retired_frame_images: Vec<ImageId>,
 }
 
 impl Renderer {
@@ -190,6 +201,8 @@ impl Renderer {
             target_format: render_target_config.format,
             #[cfg(feature = "text")]
             atlas_clear_scratch: Vec::new(),
+            #[cfg(feature = "text")]
+            retired_frame_images: Vec::new(),
         };
 
         (renderer, resources)
@@ -238,6 +251,8 @@ impl Renderer {
         #[cfg(feature = "text")]
         {
             self.atlas_clear_scratch = Vec::new();
+            // `resources` was cleared, which freed the images.
+            self.retired_frame_images.clear();
         }
     }
 
@@ -264,6 +279,7 @@ impl Renderer {
     ) -> Result<(), RenderError> {
         #[cfg(feature = "text")]
         {
+            self.release_frame_images(resources);
             resources.before_render(
                 self,
                 |renderer, glyph_renderer, atlas_count, atlas_config, atlas_id| {
@@ -288,6 +304,14 @@ impl Renderer {
             )?;
         }
 
+        // A pixmap image (a bitmap glyph drawn without the glyph atlas: a colour emoji from an
+        // `sbix` or `CBDT` font) carries its pixels in the scene. The shaders only sample the
+        // atlas, so it is put there for this frame.
+        #[cfg(feature = "text")]
+        {
+            self.scene_preparer.frame_images =
+                self.upload_frame_images(&scene.encoded_paints, resources)?;
+        }
         let result = self.render_scene(
             scene,
             encoder,
@@ -300,6 +324,12 @@ impl Renderer {
             texture_bindings,
             options.offset,
         );
+
+        #[cfg(feature = "text")]
+        {
+            let frame_images = core::mem::take(&mut self.scene_preparer.frame_images);
+            self.retired_frame_images.extend(frame_images.ids());
+        }
 
         #[cfg(feature = "text")]
         resources.after_render(self, |renderer, rect| {
@@ -497,6 +527,69 @@ impl Renderer {
             self.atlas_texture(image_resource.atlas_id),
             offset,
         );
+    }
+
+    /// Put each distinct pixmap image of `encoded_paints` in the atlas, for one frame. On a
+    /// failure the images already put there are retired.
+    #[cfg(feature = "text")]
+    fn upload_frame_images(
+        &mut self,
+        encoded_paints: &[EncodedPaint],
+        resources: &mut Resources,
+    ) -> Result<FrameImages, RenderError> {
+        let mut frame_images = FrameImages::default();
+        for paint in encoded_paints {
+            let EncodedPaint::Image(image) = paint else {
+                continue;
+            };
+            let ImageSource::Pixmap(pixmap) = &image.source else {
+                continue;
+            };
+            if frame_images.get(pixmap).is_some() {
+                continue;
+            }
+            let image_id = match resources.image_cache.allocate(
+                pixmap.width(),
+                pixmap.height(),
+                FRAME_IMAGE_PADDING,
+            ) {
+                Ok(image_id) => image_id,
+                Err(error) => {
+                    self.retired_frame_images.extend(frame_images.ids());
+                    return Err(error.into());
+                }
+            };
+            let offset = resources
+                .image_cache
+                .get(image_id)
+                .expect("the image was just allocated")
+                .offset;
+            self.write_to_atlas(&resources.image_cache, image_id, pixmap, offset);
+            frame_images.push(pixmap.clone(), image_id);
+        }
+        Ok(frame_images)
+    }
+
+    /// Free the atlas space of the last frame's pixmap images, and clear it: glyphs are drawn
+    /// into the atlas on top of what is there.
+    #[cfg(feature = "text")]
+    fn release_frame_images(&mut self, resources: &mut Resources) {
+        for image_id in core::mem::take(&mut self.retired_frame_images) {
+            let Some(image) = resources.image_cache.deallocate(image_id) else {
+                continue;
+            };
+            let padding = image.padding;
+            clear_atlas_region(
+                self,
+                &PendingClearRect {
+                    page_index: image.atlas_id.as_u32(),
+                    x: image.offset[0] - padding,
+                    y: image.offset[1] - padding,
+                    width: image.width + padding * 2,
+                    height: image.height + padding * 2,
+                },
+            );
+        }
     }
 
     #[cfg(feature = "text")]

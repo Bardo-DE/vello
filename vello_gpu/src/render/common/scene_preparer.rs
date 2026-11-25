@@ -6,7 +6,7 @@
 use super::paint::{
     GpuEncodedPaint, encode_blurred_rounded_rect_paint, encode_gradient_paint, encode_image_paint,
 };
-use super::{DeviceLimits, ScratchBuffers};
+use super::{DeviceLimits, FrameImages, ScratchBuffers};
 use crate::{
     LayersConfig, RenderError, RenderSettings, Resources,
     gradient_cache::GradientRampCache,
@@ -35,6 +35,8 @@ pub(crate) struct ScenePreparer {
     pub(crate) schedule_storage: ScheduleStorage,
     pub(crate) scratch_buffers: ScratchBuffers,
     pub(crate) layers_config: LayersConfig,
+    /// The atlas images of the scene's pixmap images, while the scene is rendered.
+    pub(crate) frame_images: FrameImages,
 }
 
 impl ScenePreparer {
@@ -64,6 +66,7 @@ impl ScenePreparer {
             schedule_storage: ScheduleStorage::default(),
             scratch_buffers: ScratchBuffers::default(),
             layers_config: settings.memory_settings.layers_config,
+            frame_images: FrameImages::default(),
         };
 
         (scene_preparer, resources)
@@ -137,8 +140,15 @@ impl ScenePreparer {
                     ImageSource::ExternalTexture {
                         id, source_region, ..
                     } => encode_external_texture(*id, img, *source_region)?,
-                    ImageSource::Pixmap(_) => {
-                        panic!("pixmap image sources are not supported by Vello GPU")
+                    ImageSource::Pixmap(pixmap) => {
+                        let image_id = self
+                            .frame_images
+                            .get(pixmap)
+                            .ok_or(RenderError::UnsupportedPixmapImage)?;
+                        let image_resource = image_cache
+                            .get(image_id)
+                            .ok_or(RenderError::MissingAtlasEntry(image_id))?;
+                        encode_image_paint(img, image_resource)
                     }
                 },
                 EncodedPaint::Gradient(gradient) => {
@@ -179,7 +189,8 @@ impl ScenePreparer {
             &self.paint_idxs,
             &self.encoded_paints,
         )
-        .with_image_cache(image_cache);
+        .with_image_cache(image_cache)
+        .with_frame_images(&self.frame_images);
 
         Schedule::try_new(
             &mut self.schedule_storage,

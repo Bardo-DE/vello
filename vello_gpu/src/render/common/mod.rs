@@ -18,11 +18,56 @@ use crate::blend::GpuBlendInstance;
 use crate::copy::GpuCopyInstance;
 use crate::filter::FILTER_ATLAS_PADDING;
 use crate::scene::{LayersConfig, MemorySettings, RecordedDraw};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use bytemuck::{Pod, Zeroable};
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::geometry::{RectU16, SizeU16};
+use vello_common::paint::ImageId;
+use vello_common::pixmap::Pixmap;
 use vello_common::record::CommandRecorder;
+
+/// The transparent padding around a pixmap image that is put in the atlas for one frame.
+#[cfg_attr(
+    not(all(feature = "wgpu", feature = "text")),
+    expect(dead_code, reason = "only the wgpu backend uploads pixmap images")
+)]
+pub(crate) const FRAME_IMAGE_PADDING: u16 = 0;
+
+/// The pixmap images of one frame and where the renderer put them in the atlas.
+///
+/// A pixmap image (for example a bitmap glyph drawn without the glyph atlas: a colour emoji from
+/// an `sbix` or `CBDT` font) carries its pixels in the scene. The shaders only sample the atlas,
+/// so the renderer puts each distinct pixmap there for the frame. Pixmaps are told apart by their
+/// allocation: a glyph drawn twice in a frame shares one `Arc`.
+#[derive(Debug, Default)]
+pub(crate) struct FrameImages(Vec<(Arc<Pixmap>, ImageId)>);
+
+impl FrameImages {
+    /// The atlas image of `pixmap`, if it was put in the atlas.
+    pub(crate) fn get(&self, pixmap: &Arc<Pixmap>) -> Option<ImageId> {
+        self.0
+            .iter()
+            .find(|(uploaded, _)| Arc::ptr_eq(uploaded, pixmap))
+            .map(|(_, image_id)| *image_id)
+    }
+
+    #[cfg_attr(
+        not(all(feature = "wgpu", feature = "text")),
+        expect(dead_code, reason = "only the wgpu backend uploads pixmap images")
+    )]
+    pub(crate) fn push(&mut self, pixmap: Arc<Pixmap>, image_id: ImageId) {
+        self.0.push((pixmap, image_id));
+    }
+
+    #[cfg_attr(
+        not(all(feature = "wgpu", feature = "text")),
+        expect(dead_code, reason = "only the wgpu backend uploads pixmap images")
+    )]
+    pub(crate) fn ids(&self) -> impl Iterator<Item = ImageId> + '_ {
+        self.0.iter().map(|(_, image_id)| *image_id)
+    }
+}
 
 /// Controls how the output target is cleared before drawing.
 #[derive(Debug, Clone, Copy, PartialEq)]
